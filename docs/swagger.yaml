@@ -1,0 +1,384 @@
+openapi: 3.0.3
+info:
+  title: Product Catalog Service API
+  description: |
+    gRPC Product Service for managing products and pricing.
+    This OpenAPI spec documents the logical REST-equivalent API.
+    The service is exposed via gRPC on port 8080.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+paths:
+  /api/v1/products:
+    post:
+      summary: Create product
+      description: |
+        Creates a new product with name, description, category and base price.
+        Products are created in draft status and must be activated before appearing in active listings.
+        Emits ProductCreatedEvent.
+      operationId: CreateProduct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+      responses:
+        '200':
+          description: Product created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateProductReply'
+        '400':
+          description: Invalid request (missing name, category, or invalid base price)
+        '500':
+          description: Internal error
+
+    get:
+      summary: List products
+      description: |
+        Returns products with pagination and optional filters.
+        Supports filtering by category and status. Defaults to active products.
+        Limit caps results (default 50); offset enables pagination.
+      operationId: ListProducts
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, active, inactive, archived]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListProductsReply'
+        '500':
+          description: Internal error
+
+  /api/v1/products/{product_id}:
+    get:
+      summary: Get product
+      description: |
+        Returns a product by ID with its current effective price.
+        Effective price applies any active discount.
+        Returns NotFound if product does not exist.
+      operationId: GetProduct
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Product details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetProductReply'
+        '404':
+          description: Product not found
+        '500':
+          description: Internal error
+
+    put:
+      summary: Update product
+      description: |
+        Updates product details (name, description, category).
+        Product must exist and not be archived. Emits ProductUpdatedEvent on success.
+      operationId: UpdateProduct
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductRequest'
+      responses:
+        '200':
+          description: Updated
+        '400':
+          description: Invalid request
+        '404':
+          description: Product not found
+        '500':
+          description: Internal error
+
+  /api/v1/products/{product_id}/activate:
+    post:
+      summary: Activate product
+      description: |
+        Transitions a product from draft or inactive to active.
+        Active products appear in listings and can receive discounts.
+        Emits ProductActivatedEvent.
+      operationId: ActivateProduct
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Activated
+        '400':
+          description: Invalid request
+        '404':
+          description: Product not found
+        '409':
+          description: Product already active
+        '500':
+          description: Internal error
+
+  /api/v1/products/{product_id}/deactivate:
+    post:
+      summary: Deactivate product
+      description: |
+        Sets product status to inactive.
+        Inactive products do not appear in active listings and cannot receive discounts.
+        Emits ProductDeactivatedEvent.
+      operationId: DeactivateProduct
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deactivated
+        '400':
+          description: Invalid request
+        '404':
+          description: Product not found
+        '500':
+          description: Internal error
+
+  /api/v1/products/{product_id}/archive:
+    post:
+      summary: Archive product
+      description: |
+        Soft-deletes (archives) a product.
+        Archived products are excluded from listings. Emits ProductArchivedEvent.
+      operationId: ArchiveProduct
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Archived
+        '400':
+          description: Invalid request
+        '404':
+          description: Product not found
+        '500':
+          description: Internal error
+
+  /api/v1/products/{product_id}/discount:
+    post:
+      summary: Apply discount
+      description: |
+        Applies a percentage-based discount to an active product.
+        Only one active discount per product. Percent 1-100.
+        Start/end dates in RFC3339. Product must be active.
+        Replaces any existing discount. Emits DiscountAppliedEvent.
+      operationId: ApplyDiscount
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyDiscountRequest'
+      responses:
+        '200':
+          description: Discount applied
+        '400':
+          description: Invalid request (invalid dates, percent, or product not active)
+        '404':
+          description: Product not found
+        '500':
+          description: Internal error
+
+    delete:
+      summary: Remove discount
+      description: |
+        Removes the current discount from an active product.
+        Product must be active. Idempotent if no discount exists.
+        Emits DiscountRemovedEvent.
+      operationId: RemoveDiscount
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Discount removed
+        '400':
+          description: Invalid request
+        '404':
+          description: Product not found
+        '500':
+          description: Internal error
+
+components:
+  schemas:
+    CreateProductRequest:
+      type: object
+      required: [name, category, base_price_numerator, base_price_denominator]
+      properties:
+        name:
+          type: string
+          example: "Widget Pro"
+        description:
+          type: string
+          example: "A premium widget"
+        category:
+          type: string
+          example: "electronics"
+        base_price_numerator:
+          type: integer
+          description: "Price numerator (e.g. 1999 for $19.99)"
+          example: 1999
+        base_price_denominator:
+          type: integer
+          description: "Price denominator (e.g. 100 for cents)"
+          example: 100
+
+    CreateProductReply:
+      type: object
+      properties:
+        product_id:
+          type: string
+          format: uuid
+
+    UpdateProductRequest:
+      type: object
+      required: [name, category]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+
+    GetProductReply:
+      type: object
+      properties:
+        product_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        base_price_numerator:
+          type: integer
+        base_price_denominator:
+          type: integer
+        effective_price_numerator:
+          type: integer
+        effective_price_denominator:
+          type: integer
+        discount_percent:
+          type: integer
+          nullable: true
+        discount_start_date:
+          type: string
+          format: date-time
+          nullable: true
+        discount_end_date:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [draft, active, inactive, archived]
+
+    ListProductsReply:
+      type: object
+      properties:
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductSummary'
+
+    ProductSummary:
+      type: object
+      properties:
+        product_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        base_price_numerator:
+          type: integer
+        base_price_denominator:
+          type: integer
+        effective_price_numerator:
+          type: integer
+        effective_price_denominator:
+          type: integer
+        discount_percent:
+          type: integer
+          nullable: true
+        status:
+          type: string
+
+    ApplyDiscountRequest:
+      type: object
+      required: [percent, start_date, end_date]
+      properties:
+        percent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 20
+        start_date:
+          type: string
+          format: date-time
+          description: "RFC3339"
+        end_date:
+          type: string
+          format: date-time
+          description: "RFC3339"

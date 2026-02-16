@@ -1,0 +1,40 @@
+services:
+  spanner-emulator:
+    image: gcr.io/cloud-spanner-emulator/emulator
+    platform: linux/amd64
+    ports:
+      - "9010:9010"
+      - "9020:9020"
+
+  migrate:
+    image: google/cloud-sdk:alpine
+    platform: linux/amd64
+    depends_on:
+      - spanner-emulator
+    environment:
+      SPANNER_EMULATOR_HOST: spanner-emulator:9010
+    volumes:
+      - ./migrations:/migrations
+    working_dir: /migrations
+    entrypoint: >
+      sh -c "
+        echo 'Waiting for Spanner emulator...' &&
+        sleep 5 &&
+        gcloud config set auth/disable_credentials true &&
+        gcloud config set project test-project &&
+        gcloud config set api_endpoint_overrides/spanner http://spanner-emulator:9020/ &&
+        gcloud spanner instances create test-instance --config=emulator-config --description='Emulator' --project=test-project 2>/dev/null || true &&
+        gcloud spanner databases create product-catalog --instance=test-instance --project=test-project 2>/dev/null || true &&
+        gcloud spanner databases ddl update product-catalog --instance=test-instance --project=test-project --ddl-file=001_initial_schema.sql &&
+        gcloud spanner databases ddl update product-catalog --instance=test-instance --project=test-project --ddl-file=002_outbox_allow_commit_timestamp.sql
+      "
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    depends_on:
+      - spanner-emulator
+    environment:
+      SPANNER_EMULATOR_HOST: spanner-emulator:9010
+      SPANNER_DATABASE: projects/test-project/instances/test-instance/databases/product-catalog
